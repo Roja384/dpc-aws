@@ -1,0 +1,23 @@
+name: DPC Backend CI
+
+on:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Get repository code
+        uses: actions/checkout@v4
+
+      - name: Install AWS SAM CLI
+        uses: aws-actions/setup-sam@v2
+
+      - name: Validate SAM template
+        run: sam validate --lint --region us-east-1
+
+      - name: Build Lambda package
+        run: sam build --use-container
