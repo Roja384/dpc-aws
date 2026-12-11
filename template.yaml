@@ -12,6 +12,52 @@ Resources:
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
 
+  ModelsOriginAccess:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub "${AWS::StackName}-models"
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  ModelsDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Origins:
+          - Id: ModelsS3Origin
+            DomainName: !GetAtt ModelsBucket.RegionalDomainName
+            OriginAccessControlId: !Ref ModelsOriginAccess
+            S3OriginConfig:
+              OriginAccessIdentity: ""
+        DefaultCacheBehavior:
+          TargetOriginId: ModelsS3Origin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
+          ResponseHeadersPolicyId: 60669652-455b-4ae9-85a4-c4c02393f86c
+
+  ModelsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ModelsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudfront.amazonaws.com
+            Action: s3:GetObject
+            Resource:
+              - !Sub "${ModelsBucket.Arn}/models/products/*"
+              - !Sub "${ModelsBucket.Arn}/models/accessories/*"
+              - !Sub "${ModelsBucket.Arn}/models/environments/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub "arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${ModelsDistribution}"
+
   
 
   ProductsTable:
@@ -125,3 +171,5 @@ Outputs:
     Value: !Ref ConfigurationsTable
   ProposalsTableName:
     Value: !Ref ProposalsTable
+  ModelsBaseUrl:
+    Value: !Sub "https://${ModelsDistribution.DomainName}"
