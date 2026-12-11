@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 
-import Proposal from "../models/Proposal.js";
+import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { database } from "../config/db.js";
+import { envConfig } from "../config/env.js";
 import { redactMongoCredentials } from "./configurationRepository.js";
 
 const SAFE_PROPOSAL_ID = /^SHP-\d{8}-[A-Z0-9]{6}$/;
@@ -48,7 +50,7 @@ export async function saveProposalRecord(record) {
     }
 
     try {
-        const created = await Proposal.create({
+        const created = {
             proposalId: record.proposalId,
             accessToken: record.accessToken,
             configurationId: record.configurationId,
@@ -68,10 +70,15 @@ export async function saveProposalRecord(record) {
             estimatedTotal: record.estimatedTotal ?? null,
             currency: record.currency || "INR",
             usesSamplePricing: Boolean(record.usesSamplePricing),
-            preparedAt: record.preparedAt ? new Date(record.preparedAt) : new Date(),
-        });
+            preparedAt: new Date(record.preparedAt ?? Date.now()).toISOString(),
+        };
+        await database.send(new PutCommand({
+            TableName: envConfig.proposalsTable,
+            Item: created,
+            ConditionExpression: "attribute_not_exists(proposalId)",
+        }));
 
-        return serializeProposalDoc(created.toObject(), {
+        return serializeProposalDoc(created, {
             includeAccessToken: true,
         });
     } catch (error) {
@@ -87,9 +94,11 @@ export async function findProposalByIdAndToken(proposalId, accessToken) {
     }
 
     try {
-        const doc = await Proposal.findOne({ proposalId })
-            .select("+accessToken")
-            .lean();
+        const { Item: doc } = await database.send(new GetCommand({
+            TableName: envConfig.proposalsTable,
+            Key: { proposalId },
+            ConsistentRead: true,
+        }));
 
         if (!doc || !doc.accessToken) {
             return null;

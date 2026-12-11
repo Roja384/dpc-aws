@@ -1,4 +1,5 @@
 # Dependencies
+.aws-sam/
 node_modules/
 
 # Environment variables

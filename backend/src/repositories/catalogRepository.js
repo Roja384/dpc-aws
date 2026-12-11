@@ -1,7 +1,48 @@
+import { GetCommand, paginateQuery, paginateScan } from "@aws-sdk/lib-dynamodb";
+import { database } from "../config/db.js";
 import { envConfig } from "../config/env.js";
-import Accessory from "../models/Accessory.js";
-import Product from "../models/Product.js";
-import ProductAccessory from "../models/ProductAccessory.js";
+
+async function scanTable(TableName) {
+    const items = [];
+
+    for await (const page of paginateScan(
+        { client: database },
+        { TableName, ConsistentRead: true }
+    )) {
+        items.push(...(page.Items || []));
+    }
+
+    return items;
+}
+
+async function queryRules(productId) {
+    const items = [];
+
+    for await (const page of paginateQuery(
+        { client: database },
+        {
+            TableName: envConfig.productAccessoriesTable,
+            ConsistentRead: true,
+            KeyConditionExpression: "productId = :id",
+            ExpressionAttributeValues: { ":id": productId },
+        }
+    )) {
+        items.push(...(page.Items || []));
+    }
+
+    return items;
+}
+
+async function getCatalogItem(TableName, Key) {
+    const { Item } = await database.send(
+        new GetCommand({
+            TableName,
+            Key,
+            ConsistentRead: true,
+        })
+    );
+    return Item;
+}
 
 function normalizePrice(value) {
     return typeof value === "number" && Number.isFinite(value) && value >= 0
@@ -21,6 +62,7 @@ function extractModelURLPathname(modelURL = "") {
             return trimmed;
         }
     }
+
     return trimmed;
 }
 
@@ -50,11 +92,9 @@ function normalizeCatalogModelURL(modelURL = "") {
     const trimmed = modelURL.trim();
     if (!trimmed) return "";
 
-    if (
-        envConfig.assetsRoute !== "/assets" &&
-        trimmed.startsWith("/assets/models/")
-    ) {
-        return `${envConfig.assetsRoute}/models/${trimmed.slice("/assets/models/".length)}`;
+    const legacyPrefix = "/assets/models/";
+    if (envConfig.assetsRoute !== "/assets" && trimmed.startsWith(legacyPrefix)) {
+        return `${envConfig.assetsRoute}/models/${trimmed.slice(legacyPrefix.length)}`;
     }
 
     return trimmed;
@@ -109,9 +149,10 @@ export function mapProductToCatalogDto(
     ruleDocs = []
 ) {
     const specs = productDoc.specifications || {};
-    const activeRules = ruleDocs.filter((rule) =>
-        accessoriesById.has(rule.accessoryId)
-    );
+    const activeRules = [...ruleDocs]
+        .sort((a, b) => a.order - b.order)
+        .filter((rule) => accessoriesById.has(rule.accessoryId));
+
     const accessories = activeRules.map((rule) =>
         mapAccessoryToCatalogDto(accessoriesById.get(rule.accessoryId), rule)
     );
@@ -135,14 +176,12 @@ export function mapProductToCatalogDto(
         supportsHotspots: Boolean(specs.supportsHotspots),
         price: normalizePrice(productDoc.price),
         currency:
-            typeof productDoc.currency === "string" &&
-            productDoc.currency.trim()
+            typeof productDoc.currency === "string" && productDoc.currency.trim()
                 ? productDoc.currency.trim()
                 : "USD",
         samplePricing: Boolean(specs.samplePricing),
         maxAccessories:
-            typeof specs.maxAccessories === "number" &&
-            specs.maxAccessories > 0
+            typeof specs.maxAccessories === "number" && specs.maxAccessories > 0
                 ? specs.maxAccessories
                 : 5,
         dimensions: productDoc.dimensions || {
@@ -151,9 +190,7 @@ export function mapProductToCatalogDto(
             depth: 0,
             unit: "m",
         },
-        hotspots: Array.isArray(productDoc.hotspots)
-            ? productDoc.hotspots
-            : [],
+        hotspots: Array.isArray(productDoc.hotspots) ? productDoc.hotspots : [],
         specifications: specs,
         modelVersion: productDoc.modelVersion || "1.0.0",
         accessoryIds: accessories.map((item) => item.id),
@@ -163,61 +200,62 @@ export function mapProductToCatalogDto(
 
 export async function getAllActiveCatalogProducts() {
     const [products, accessories, rules] = await Promise.all([
-        Product.find({ isActive: true }).sort({ productId: 1 }).lean(),
-        Accessory.find({ isActive: true }).sort({ accessoryId: 1 }).lean(),
-        ProductAccessory.find({ isActive: true }).sort({ _id: 1 }).lean(),
+        scanTable(envConfig.productsTable),
+        scanTable(envConfig.accessoriesTable),
+        scanTable(envConfig.productAccessoriesTable),
     ]);
 
     const accessoriesById = new Map(
-        accessories.map((item) => [item.accessoryId, item])
+        accessories
+            .filter((item) => item.isActive)
+            .map((item) => [item.accessoryId, item])
     );
 
     const rulesByProductId = new Map();
-    for (const rule of rules) {
+    for (const rule of rules.filter((item) => item.isActive)) {
         if (!rulesByProductId.has(rule.productId)) {
             rulesByProductId.set(rule.productId, []);
         }
         rulesByProductId.get(rule.productId).push(rule);
     }
 
-    return products.map((product) =>
-        mapProductToCatalogDto(
-            product,
-            accessoriesById,
-            rulesByProductId.get(product.productId) || []
-        )
-    );
+    return products
+        .filter((item) => item.isActive)
+        .sort((a, b) => a.productId.localeCompare(b.productId))
+        .map((product) =>
+            mapProductToCatalogDto(
+                product,
+                accessoriesById,
+                rulesByProductId.get(product.productId) || []
+            )
+        );
 }
 
 export async function getCatalogProductById(
     productId,
     { includeInactive = false } = {}
 ) {
-    const productFilter = includeInactive
-        ? { productId }
-        : { productId, isActive: true };
-    const product = await Product.findOne(productFilter).lean();
-    if (!product) {
+    const product = await getCatalogItem(envConfig.productsTable, { productId });
+    if (!product || (!includeInactive && !product.isActive)) {
         return null;
     }
 
-    const ruleFilter = includeInactive
-        ? { productId }
-        : { productId, isActive: true };
-    const rules = await ProductAccessory.find(ruleFilter)
-        .sort({ _id: 1 })
-        .lean();
+    const rules = (await queryRules(productId)).filter(
+        (rule) => includeInactive || rule.isActive
+    );
 
-    const accessoryIds = rules.map((rule) => rule.accessoryId);
-    const accessoryFilter = includeInactive
-        ? { accessoryId: { $in: accessoryIds } }
-        : { accessoryId: { $in: accessoryIds }, isActive: true };
-    const accessories = accessoryIds.length
-        ? await Accessory.find(accessoryFilter).lean()
-        : [];
+    const accessories = await Promise.all(
+        rules.map((rule) =>
+            getCatalogItem(envConfig.accessoriesTable, {
+                accessoryId: rule.accessoryId,
+            })
+        )
+    );
 
     const accessoriesById = new Map(
-        accessories.map((item) => [item.accessoryId, item])
+        accessories
+            .filter((item) => item && (includeInactive || item.isActive))
+            .map((item) => [item.accessoryId, item])
     );
 
     return mapProductToCatalogDto(product, accessoriesById, rules);

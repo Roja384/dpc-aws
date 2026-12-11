@@ -1,4 +1,6 @@
-import Configuration from "../models/Configuration.js";
+import { GetCommand, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { database } from "../config/db.js";
+import { envConfig } from "../config/env.js";
 
 const SAFE_CONFIGURATION_ID = /^[a-zA-Z0-9_-]{8,128}$/;
 
@@ -51,35 +53,21 @@ export async function saveConfigurationRecord(record) {
         productAssetVersion: record.productAssetVersion,
         accessoryAssetVersions: record.accessoryAssetVersions || {},
         assemblyVersion: record.assemblyVersion,
-        createdAt: record.createdAt ? new Date(record.createdAt) : new Date(),
+        createdAt: new Date(record.createdAt ?? Date.now()).toISOString(),
     };
 
     try {
-        const doc = await Configuration.findOneAndUpdate(
-            { configurationId: insertDocument.configurationId },
-            { $setOnInsert: insertDocument },
-            {
-                upsert: true,
-                returnDocument: "after",
-                lean: true,
-            }
-        );
-
-        return serializeConfigurationDoc(doc);
+        await database.send(new PutCommand({
+            TableName: envConfig.configurationsTable,
+            Item: insertDocument,
+            ConditionExpression: "attribute_not_exists(configurationId)",
+        }));
+        return serializeConfigurationDoc(insertDocument);
     } catch (error) {
-        if (error?.code === 11000) {
-            const existing = await Configuration.findOne(
-                { configurationId: insertDocument.configurationId },
-                { _id: 0 }
-            ).lean();
-            if (existing) {
-                return serializeConfigurationDoc(existing);
-            }
+        if (error.name === "ConditionalCheckFailedException") {
+            return findConfigurationRecordById(insertDocument.configurationId);
         }
-
-        const safeError = new Error(redactMongoCredentials(error?.message));
-        safeError.code = error?.code;
-        throw safeError;
+        throw error;
     }
 }
 
@@ -88,15 +76,10 @@ export async function findConfigurationRecordById(configurationId) {
         return null;
     }
 
-    try {
-        const record = await Configuration.findOne(
-            { configurationId },
-            { _id: 0 }
-        ).lean();
-        return serializeConfigurationDoc(record);
-    } catch (error) {
-        const safeError = new Error(redactMongoCredentials(error?.message));
-        safeError.code = error?.code;
-        throw safeError;
-    }
+    const { Item } = await database.send(new GetCommand({
+        TableName: envConfig.configurationsTable,
+        Key: { configurationId },
+        ConsistentRead: true,
+    }));
+    return serializeConfigurationDoc(Item);
 }

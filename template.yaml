@@ -1,0 +1,127 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: DPC practice catalogue API
+
+Resources:
+  ModelsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  
+
+  ProductsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: productId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: productId
+          KeyType: HASH
+
+  AccessoriesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: accessoryId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: accessoryId
+          KeyType: HASH
+
+  ProductAccessoriesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: productId
+          AttributeType: S
+        - AttributeName: accessoryId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: productId
+          KeyType: HASH
+        - AttributeName: accessoryId
+          KeyType: RANGE
+
+  ConfigurationsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: configurationId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: configurationId
+          KeyType: HASH
+
+  ProposalsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: proposalId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: proposalId
+          KeyType: HASH
+
+  CatalogueFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: backend/
+      Handler: lambda.handler
+      Runtime: nodejs22.x
+      Environment:
+        Variables:
+          PRODUCTS_TABLE: !Ref ProductsTable
+          ACCESSORIES_TABLE: !Ref AccessoriesTable
+          PRODUCT_ACCESSORIES_TABLE: !Ref ProductAccessoriesTable
+          CONFIGURATIONS_TABLE: !Ref ConfigurationsTable
+          PROPOSALS_TABLE: !Ref ProposalsTable
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProductsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref AccessoriesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ProductAccessoriesTable
+      Events:
+        Health:
+          Type: HttpApi
+          Properties:
+            Path: /api/v1/health
+            Method: GET
+        ListProducts:
+          Type: HttpApi
+          Properties:
+            Path: /api/v1/products
+            Method: GET
+        GetProduct:
+          Type: HttpApi
+          Properties:
+            Path: /api/v1/products/{id}
+            Method: GET
+
+Outputs:
+  ModelsBucketName:
+    Value: !Ref ModelsBucket
+  ApiEndpoint:
+    Value: !Sub "https://${ServerlessHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
+  ProductsTableName:
+    Value: !Ref ProductsTable
+  AccessoriesTableName:
+    Value: !Ref AccessoriesTable
+  ProductAccessoriesTableName:
+    Value: !Ref ProductAccessoriesTable
+  ConfigurationsTableName:
+    Value: !Ref ConfigurationsTable
+  ProposalsTableName:
+    Value: !Ref ProposalsTable

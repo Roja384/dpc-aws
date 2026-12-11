@@ -124,7 +124,16 @@ export const envConfig = {
     ),
     arSessionCacheTlsRejectUnauthorized:
         process.env.AR_SESSION_CACHE_TLS_REJECT_UNAUTHORIZED !== "false",
-    mongoUri: process.env.MONGODB_URI || "",
-    mongoDbName: trimEnv(process.env.MONGODB_DB_NAME) || "dpc",
+    dynamoEndpoint: trimEnv(process.env.DYNAMODB_ENDPOINT),
+    productsTable:
+        trimEnv(process.env.PRODUCTS_TABLE) || "dpc-local-products",
+    accessoriesTable:
+        trimEnv(process.env.ACCESSORIES_TABLE) || "dpc-local-accessories",
+    productAccessoriesTable:
+        trimEnv(process.env.PRODUCT_ACCESSORIES_TABLE) || "dpc-local-product-accessories",
+    configurationsTable:
+        trimEnv(process.env.CONFIGURATIONS_TABLE) || "dpc-local-configurations",
+    proposalsTable:
+        trimEnv(process.env.PROPOSALS_TABLE) || "dpc-local-proposals",
     assemblyVersion: trimEnv(process.env.ASSEMBLY_VERSION) || "1.0.0",
 };

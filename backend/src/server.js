@@ -1,6 +1,6 @@
 import app from "./app.js";
 import { resetARSessionCache } from "./cache/arSessionCache.js";
-import { connectDatabase, disconnectDatabase } from "./config/db.js";
+import { database } from "./config/db.js";
 import { envConfig } from "./config/env.js";
 
 let server = null;
@@ -26,7 +26,7 @@ async function shutdown(signal) {
     try {
         await closeServer();
         await resetARSessionCache();
-        await disconnectDatabase();
+        database.destroy();
         console.info("[Server] Shutdown complete.");
         process.exit(0);
     } catch (error) {
@@ -37,8 +37,6 @@ async function shutdown(signal) {
 
 async function startServer() {
     try {
-        await connectDatabase();
-
         server = app.listen(envConfig.port, envConfig.host, () => {
             console.log(
                 `DPC Backend running on ${envConfig.host}:${envConfig.port}`
