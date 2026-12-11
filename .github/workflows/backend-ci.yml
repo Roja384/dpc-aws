@@ -21,3 +21,12 @@ jobs:
 
       - name: Build Lambda package
         run: sam build --use-container
+
+      - name: Archive SAM build
+        run: tar --exclude='.env' -czf dpc-sam-build.tar.gz -C .aws-sam/build .
+
+      - name: Upload SAM build
+        uses: actions/upload-artifact@v4
+        with:
+          name: dpc-sam-build
+          path: dpc-sam-build.tar.gz
